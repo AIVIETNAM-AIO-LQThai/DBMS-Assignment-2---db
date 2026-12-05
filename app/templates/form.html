@@ -1,0 +1,201 @@
+{% extends "base.html" %}
+{% block title %}{{ 'Post a transaction' if mode == 'new' else 'Transaction ' ~ tx.TransactionID }}{% endblock %}
+{% block content %}
+{% if mode == 'new' %}
+<div class="head">
+  <div>
+    <h1>Post a transaction</h1>
+    <p class="sub">Saved through <code>sp_InsertFolioTransaction</code> · business date <b>{{ data.business_date }}</b>.
+      Room and item charges get their taxes automatically.</p>
+  </div>
+  <a class="ghost btn" href="{{ url_for('transactions') }}">Back to the list</a>
+</div>
+
+<form class="card form" method="post" id="tx-form" novalidate data-business-date="{{ data.business_date }}">
+  <fieldset class="types">
+    <legend>Type</legend>
+    {% for t in TYPES %}
+      <label class="chip"><input type="radio" name="type" value="{{ t }}" {{ 'checked' if values.type == t }}> {{ TYPE_LABELS[t] }}</label>
+    {% endfor %}
+  </fieldset>
+
+  <div class="grid">
+    <label class="span2">Folio <span class="req">*</span>
+      <select name="folio" id="folio" required>
+        <option value="">Choose an open folio…</option>
+        {% for f in data.folios %}
+          <option value="{{ f.FolioID }}" {{ 'selected' if values.folio|string == f.FolioID|string }}
+                  data-kind="{{ f.FolioKind }}" data-res="{{ f.ReservationID or '' }}">
+            {{ f.FolioName }} — {{ f.ConfirmationCode or 'house account' }} · balance {{ f.Balance|vnd }}
+          </option>
+        {% endfor %}
+      </select>
+      <small id="folio-info" class="muted"></small>
+    </label>
+
+    <label data-for="ROOM_CHARGE ITEM_CHARGE PAYMENT REFUND ADJUSTMENT">Service date <span class="req">*</span>
+      <input type="date" name="service_date" id="service_date" value="{{ values.service_date or data.business_date }}">
+      <small class="muted">The night (room charge) or day the line belongs to.</small>
+    </label>
+
+    <label data-for="ROOM_CHARGE">Booked room and segment <span class="req">*</span>
+      <select name="segment" id="segment"><option value="">Choose the folio first</option></select>
+    </label>
+
+    <label data-for="ITEM_CHARGE">Item or service <span class="req">*</span>
+      <select name="item" id="item">
+        <option value="">Choose…</option>
+        {% for i in data['items'] %}
+          <option value="{{ i.OfferingID }}" {{ 'selected' if values.item|string == i.OfferingID|string }}
+                  data-price="{{ i.UnitPrice }}" data-stock="{{ i.StockQuantity if i.TrackStock else '' }}">
+            {{ i.OfferingName }} · {{ i.UnitPrice|vnd }}{{ ' · ' ~ i.StockQuantity ~ ' in stock' if i.TrackStock }}{{ ' · INACTIVE' if not i.IsActive }}
+          </option>
+        {% endfor %}
+      </select>
+    </label>
+    <label data-for="ITEM_CHARGE">Quantity <span class="req">*</span>
+      <input type="number" name="quantity" id="quantity" min="1" max="100" step="1" value="{{ values.quantity or 1 }}">
+      <small id="item-total" class="muted"></small>
+    </label>
+
+    <label data-for="TAX">Tax <span class="req">*</span>
+      <select name="tax" id="tax">
+        <option value="">Choose…</option>
+        {% for t in data.taxes %}
+          <option value="{{ t.TaxID }}" {{ 'selected' if values.tax|string == t.TaxID|string }}>
+            {{ t.TaxName }} {{ '%g' % t.Rate }}{{ '%' if t.CalcRule == 'PERCENT' else ' VND' }} · {{ t.AppliesTo|lower }}
+            {{ '· inclusive' if t.IsInclusive }} · from {{ t.ValidFrom }}{{ ' to ' ~ t.ValidTo if t.ValidTo }}
+          </option>
+        {% endfor %}
+      </select>
+    </label>
+
+    <label data-for="TAX REFUND ADJUSTMENT">Related transaction <span class="req">*</span>
+      <select name="parent" id="parent"><option value="">Choose the folio first</option></select>
+      <small class="muted" id="parent-hint"></small>
+    </label>
+
+    <label data-for="ROOM_CHARGE PAYMENT REFUND ADJUSTMENT">Amount (VND) <span class="req" data-req-for="PAYMENT REFUND ADJUSTMENT">*</span>
+      <input name="amount" id="amount" inputmode="numeric" value="{{ values.amount or '' }}" placeholder="e.g. 1,800,000">
+      <small class="muted" id="amount-hint"></small>
+    </label>
+
+    <label data-for="PAYMENT REFUND">Payment method <span class="req">*</span>
+      <select name="method" id="method">
+        <option value="">Choose…</option>
+        {% for m in METHODS %}<option value="{{ m }}" {{ 'selected' if values.method == m }}>{{ m.replace('_', ' ')|title }}</option>{% endfor %}
+      </select>
+    </label>
+    <label data-for="PAYMENT REFUND">Terminal, bank or wallet reference
+      <input name="reference" id="reference" maxlength="60" value="{{ values.reference or '' }}" placeholder="required unless cash">
+    </label>
+
+    <label class="span2" data-for="ADJUSTMENT">Reason for the adjustment <span class="req">*</span>
+      <input name="reason" id="reason" maxlength="255" value="{{ values.reason or '' }}" placeholder="e.g. Noisy air conditioner: 10% goodwill">
+    </label>
+
+    <label class="span2">Description
+      <input name="description" maxlength="255" value="{{ values.description or '' }}" placeholder="Shown on the guest's folio">
+    </label>
+
+    <label class="span2" id="late-wrap" hidden>Late-entry reason <span class="req">*</span>
+      <input name="late_reason" id="late_reason" maxlength="255" value="{{ values.late_reason or '' }}"
+             placeholder="Why is this posted after its business date?">
+    </label>
+  </div>
+
+  <p class="field-error" id="form-error" hidden></p>
+  <div class="row-end">
+    <a class="ghost btn" href="{{ url_for('transactions') }}">Cancel</a>
+    <button type="submit">Post transaction</button>
+  </div>
+</form>
+<script id="form-data" type="application/json">{{ data_json|tojson }}</script>
+
+{% else %}
+<div class="head">
+  <div>
+    <h1>Transaction {{ tx.TransactionID }} <span class="tag t-{{ tx.TransactionType|lower }}">{{ TYPE_LABELS[tx.TransactionType] }}</span>
+      <span class="tag s-{{ tx.Status|lower }}">{{ tx.Status|title }}</span></h1>
+    <p class="sub">{{ tx.FolioName }}{{ ' · ' ~ tx.ConfirmationCode if tx.ConfirmationCode }} · {{ tx.PropertyName }} ·
+      business date <b>{{ tx.BusinessDate }}</b></p>
+  </div>
+  <a class="ghost btn" href="{{ url_for('transactions') }}">Back to the list</a>
+</div>
+
+<div class="layout">
+<form class="card form" method="post" id="edit-form" novalidate>
+  <h2>Change</h2>
+  <p class="sub">Saved through <code>sp_UpdateFolioTransaction</code>; only changed fields are sent.</p>
+  {% set locked = tx.Status == 'VOIDED' or tx.FolioStatus == 'CLOSED' or tx.DocNo %}
+  {% if locked %}
+    <div class="msg info">
+      {% if tx.Status == 'VOIDED' %}This line is voided and can no longer change.
+      {% elif tx.DocNo %}This line is on invoice {{ tx.DocNo }}; it cannot change unless the invoice is cancelled.
+      {% else %}The folio is closed.{% endif %}
+      You can still try: the database will explain why it refuses.
+    </div>
+  {% endif %}
+  <div class="grid">
+    <label>Service date
+      <input type="date" name="service_date" value="{{ values.service_date }}" {{ 'readonly' if tx.Status != 'PENDING' }}>
+      <small class="muted">{{ 'Can move while PENDING.' if tx.Status == 'PENDING' else 'Fixed once posted.' }}</small>
+    </label>
+    {% if tx.TransactionType == 'ITEM_CHARGE' %}
+    <label>Quantity
+      <input type="number" name="quantity" min="1" max="100" step="1" value="{{ values.quantity }}" required>
+      <small class="muted">{{ tx.OfferingName }} at {{ tx.UnitPrice|vnd }}; amount and taxes follow.</small>
+    </label>
+    {% endif %}
+    <label>Amount (VND)
+      <input name="amount" inputmode="numeric" value="{{ values.amount }}"
+             {{ 'readonly' if tx.TransactionType in ('ITEM_CHARGE', 'TAX') }}>
+      <small class="muted">{{ 'Computed by the database.' if tx.TransactionType in ('ITEM_CHARGE', 'TAX') else 'Whole VND.' }}</small>
+    </label>
+    <label class="span2">Description
+      <input name="description" maxlength="255" value="{{ values.description }}">
+    </label>
+  </div>
+  <p class="field-error" id="form-error" hidden></p>
+  <div class="row-end">
+    {% if tx.Status == 'PENDING' and tx.TransactionType != 'TAX' %}
+      <button type="button" class="ghost danger" data-confirm="delete" data-id="{{ tx.TransactionID }}"
+              data-action="{{ url_for('delete', tid=tx.TransactionID) }}">Delete</button>
+      <button type="submit" name="action" value="post" class="ghost">Post now</button>
+    {% endif %}
+    {% if tx.Status != 'VOIDED' %}
+      <button type="button" class="ghost danger" data-confirm="void" data-id="{{ tx.TransactionID }}"
+              data-action="{{ url_for('void', tid=tx.TransactionID) }}">Void</button>
+    {% endif %}
+    <button type="submit" name="action" value="save">Save changes</button>
+  </div>
+</form>
+
+<aside class="card side">
+  <h2>Details</h2>
+  <dl class="details">
+    <dt>Amount</dt><dd><b>{{ tx.Amount|vnd }} VND</b></dd>
+    {% if tx.OfferingName %}<dt>Item</dt><dd>{{ tx.OfferingName }} × {{ tx.Quantity }} @ {{ tx.UnitPrice|vnd }}{{ ' (included in package)' if tx.IsIncluded }}</dd>{% endif %}
+    {% if tx.TaxName %}<dt>Tax</dt><dd>{{ tx.TaxName }} {{ '%g' % tx.AppliedRate }} on #{{ tx.ParentTransactionID }}</dd>{% endif %}
+    {% if tx.TransactionType == 'ROOM_CHARGE' %}<dt>Room</dt><dd>line {{ tx.RoomLineNo }}, segment {{ tx.SegmentNo }}</dd>{% endif %}
+    {% if tx.PaymentMethod %}<dt>Method</dt><dd>{{ tx.PaymentMethod.replace('_',' ')|title }} {{ tx.ExternalPaymentRef or '' }}</dd>{% endif %}
+    {% if tx.AdjustmentReason %}<dt>Reason</dt><dd>{{ tx.AdjustmentReason }}</dd>{% endif %}
+    {% if tx.ParentTransactionID and not tx.TaxName %}<dt>Corrects</dt><dd><a href="{{ url_for('edit_transaction', tid=tx.ParentTransactionID) }}">#{{ tx.ParentTransactionID }}</a></dd>{% endif %}
+    <dt>Posted</dt><dd>{{ tx.PostedAt }} by {{ tx.PostedBy }}</dd>
+    {% if tx.VoidedAt %}<dt>Voided</dt><dd>{{ tx.VoidedAt }} by {{ tx.VoidedBy }}</dd>{% endif %}
+    {% if tx.DocNo %}<dt>Invoice</dt><dd>{{ tx.DocNo }}</dd>{% endif %}
+    {% if tx.IsLateEntry %}<dt>Late entry</dt><dd>{{ tx.LateEntryReason }}</dd>{% endif %}
+  </dl>
+  {% if children %}
+    <h3>Lines that point at it</h3>
+    <ul class="folios">
+      {% for c in children %}
+        <li><a href="{{ url_for('edit_transaction', tid=c.TransactionID) }}">#{{ c.TransactionID }} {{ TYPE_LABELS[c.TransactionType] }}</a>
+          <span class="muted small">{{ c.Description or '' }} · {{ c.Status|title }}</span><b>{{ c.Amount|vnd }}</b></li>
+      {% endfor %}
+    </ul>
+  {% endif %}
+</aside>
+</div>
+{% endif %}
+{% endblock %}

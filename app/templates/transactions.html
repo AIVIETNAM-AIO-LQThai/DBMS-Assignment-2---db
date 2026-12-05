@@ -1,0 +1,125 @@
+{% extends "base.html" %}
+{% block title %}Transactions{% endblock %}
+{% block content %}
+{% set prop = properties | selectattr('PropertyID', 'equalto', filters.property|int) | first %}
+<div class="head">
+  <div>
+    <h1>Folio transactions</h1>
+    <p class="sub">{{ prop.PropertyName if prop }} · business date <b>{{ prop.BusinessDate if prop }}</b>
+      · list from <code>sp_SearchFolioTransactions</code></p>
+  </div>
+  <a class="btn" href="{{ url_for('new_transaction') }}">+ Post a transaction</a>
+</div>
+
+<form class="filters" method="get" id="filters" novalidate>
+  <label>Property
+    <select name="property" onchange="this.form.submit()">
+      {% for p in properties %}<option value="{{ p.PropertyID }}" {{ 'selected' if p.PropertyID == filters.property|int }}>{{ p.PropertyName }}</option>{% endfor %}
+    </select>
+  </label>
+  <label>From <input type="date" name="date_from" value="{{ filters.date_from }}"></label>
+  <label>To <input type="date" name="date_to" value="{{ filters.date_to }}"></label>
+  <label>Type
+    <select name="type">
+      <option value="">All types</option>
+      {% for t in TYPES %}<option value="{{ t }}" {{ 'selected' if filters.type == t }}>{{ TYPE_LABELS[t] }}</option>{% endfor %}
+    </select>
+  </label>
+  <label>Status
+    <select name="status">
+      <option value="">Any status</option>
+      {% for s in STATUSES %}<option value="{{ s }}" {{ 'selected' if filters.status == s }}>{{ s|title }}</option>{% endfor %}
+    </select>
+  </label>
+  <label class="grow">Search
+    <input type="search" name="keyword" value="{{ filters.keyword }}" maxlength="100"
+           placeholder="Guest, booking code, folio, item, description, payment reference">
+  </label>
+  <div class="actions">
+    <button type="submit">Search</button>
+    <a class="ghost btn" href="{{ url_for('transactions', property=filters.property) }}">Clear</a>
+  </div>
+  <p class="field-error" id="filter-error" hidden></p>
+</form>
+
+{% if error %}<div class="msg error" role="alert">{{ error }}</div>{% endif %}
+
+<section class="folio-strip" aria-label="Folio balances">
+  <div class="strip-head"><b>Folio balances</b><span class="muted small">kept up to date by trigger 2.2.2 after every post, void or delete</span></div>
+  <div class="strip">
+    {% for f in folios %}
+      <a class="fcard {{ 'closed' if f.Status == 'CLOSED' }}" href="{{ url_for('transactions', property=filters.property, keyword=f.FolioName) }}">
+        <span class="fname">{{ f.FolioName }}</span>
+        <span class="muted small">{{ f.ConfirmationCode or 'house account' }} · {{ f.Status|title }}</span>
+        <b class="{{ 'neg' if f.Balance < 0 }}">{{ f.Balance|vnd }}</b>
+      </a>
+    {% endfor %}
+  </div>
+</section>
+
+<div class="layout single">
+  <section class="card table-card">
+    <div class="table-meta">
+      <span><b>{{ totals.count }}</b> line{{ '' if totals.count == 1 else 's' }}</span>
+      <span>Charges and tax <b>{{ totals.charges|vnd }}</b></span>
+      <span>Payments <b>{{ totals.payments|vnd }}</b></span>
+      {% if totals.refunds %}<span>Refunds <b>{{ totals.refunds|vnd }}</b></span>{% endif %}
+      <span class="hint">Voided lines are listed but not counted. Click a column to sort.</span>
+    </div>
+    <div class="scroll">
+    <table class="sortable" id="tx-table">
+      <thead>
+        <tr>
+          <th data-type="num">#</th>
+          <th data-type="text">Date</th>
+          <th data-type="text">Type</th>
+          <th data-type="text">Status</th>
+          <th data-type="text">Folio · booking</th>
+          <th data-type="text">Guest</th>
+          <th data-type="text">Item · tax · method</th>
+          <th data-type="num" class="num">Qty</th>
+          <th data-type="num" class="num">Amount (VND)</th>
+          <th data-type="text">Invoice</th>
+          <th data-type="text">Posted by</th>
+          <th class="nosort"></th>
+        </tr>
+      </thead>
+      <tbody>
+      {% for r in rows %}
+        <tr class="{{ 'voided' if r.Status == 'VOIDED' }}">
+          <td data-v="{{ r.TransactionID }}"><a href="{{ url_for('edit_transaction', tid=r.TransactionID) }}">{{ r.TransactionID }}</a>
+            {% if r.ParentTransactionID %}<span class="muted small">↳{{ r.ParentTransactionID }}</span>{% endif %}</td>
+          <td class="nowrap" data-v="{{ r.ServiceDate }} {{ '%06d' % r.TransactionID }}" title="{{ r.ServiceDate }}">{{ r.ServiceDate.strftime('%d/%m/%y') }}
+            {% if r.IsLateEntry %}<span class="tag late" title="{{ r.LateEntryReason }}">late</span>{% endif %}</td>
+          <td><span class="tag t-{{ r.TransactionType|lower }}">{{ TYPE_LABELS[r.TransactionType] }}</span></td>
+          <td><span class="tag s-{{ r.Status|lower }}">{{ r.Status|title }}</span></td>
+          <td>{{ r.FolioName }}{% if r.ConfirmationCode %}<br><span class="muted small">{{ r.ConfirmationCode }}</span>{% endif %}</td>
+          <td>{{ r.GuestName or '—' }}</td>
+          <td>{{ r.ItemOrMethod or '' }}{% if r.Description and r.Description != r.ItemOrMethod %}<br><span class="muted small">{{ r.Description }}</span>{% endif %}</td>
+          <td class="num" data-v="{{ r.Quantity or 0 }}">{{ r.Quantity or '' }}</td>
+          <td class="num {{ 'neg' if r.SignedAmount < 0 }}" data-v="{{ r.SignedAmount }}">{{ r.SignedAmount|vnd }}</td>
+          <td class="nowrap small">{{ r.InvoiceNo or '' }}</td>
+          <td class="small">{{ r.PostedBy.split('@')[0] }}</td>
+          <td class="row-actions">
+            {% if r.Status != 'VOIDED' %}
+              <a href="{{ url_for('edit_transaction', tid=r.TransactionID) }}">Edit</a>
+              {% if r.Status == 'PENDING' and r.TransactionType != 'TAX' %}
+                <button class="link danger" data-confirm="delete" data-id="{{ r.TransactionID }}"
+                        data-action="{{ url_for('delete', tid=r.TransactionID) }}">Delete</button>
+              {% else %}
+                <button class="link danger" data-confirm="void" data-id="{{ r.TransactionID }}"
+                        data-action="{{ url_for('void', tid=r.TransactionID) }}">Void</button>
+              {% endif %}
+            {% endif %}
+          </td>
+        </tr>
+      {% else %}
+        <tr><td colspan="12" class="empty">No transactions match these filters.</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    </div>
+  </section>
+
+</div>
+{% endblock %}

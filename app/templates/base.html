@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}Folio desk{% endblock %} · Hotel Platform</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+<header class="top">
+  <div class="brand">Hotel Platform <span>Folio desk</span></div>
+  <nav>
+    <a href="{{ url_for('transactions') }}" class="{{ 'on' if request.endpoint in ('transactions','edit_transaction') }}">Transactions</a>
+    <a href="{{ url_for('new_transaction') }}" class="{{ 'on' if request.endpoint == 'new_transaction' }}">Post a transaction</a>
+    <a href="{{ url_for('reports') }}" class="{{ 'on' if request.endpoint == 'reports' }}">Reports</a>
+  </nav>
+  <form class="acting" method="post" action="{{ url_for('set_acting') }}">
+    <label for="account">Working as</label>
+    <select id="account" name="account" onchange="this.form.submit()">
+      {% for a in accounts %}
+        <option value="{{ a.AccountID }}" {{ 'selected' if a.AccountID == acting }}>
+          {{ a.Name }} · {{ a.LoginEmail.split('@')[0] }}{{ ' (' ~ a.AccountStatus ~ ')' if a.AccountStatus != 'ACTIVE' }}{{ ' [service]' if a.AccountKind == 'SERVICE' }}
+        </option>
+      {% endfor %}
+    </select>
+    <input type="hidden" name="next" value="{{ request.full_path }}">
+  </form>
+</header>
+<main>
+  {% with messages = get_flashed_messages(with_categories=true) %}
+    {% for kind, msg in messages %}
+      <div class="msg {{ kind }}" role="{{ 'alert' if kind == 'error' else 'status' }}">{{ msg }}</div>
+    {% endfor %}
+  {% endwith %}
+  {% block content %}{% endblock %}
+</main>
+<dialog id="confirm">
+  <form method="post" id="confirm-form">
+    <h3 id="confirm-title">Confirm</h3>
+    <p id="confirm-text"></p>
+    <label id="confirm-reason-wrap">Reason (kept on the line)
+      <input name="reason" id="confirm-reason" maxlength="255" placeholder="e.g. guest disputed the charge">
+    </label>
+    <input type="hidden" name="next" value="{{ request.full_path }}">
+    <div class="row-end">
+      <button type="button" class="ghost" onclick="this.closest('dialog').close()">Cancel</button>
+      <button type="submit" class="danger" id="confirm-ok">Confirm</button>
+    </div>
+  </form>
+</dialog>
+<script src="{{ url_for('static', filename='app.js') }}"></script>
+{% block scripts %}{% endblock %}
+</body>
+</html>

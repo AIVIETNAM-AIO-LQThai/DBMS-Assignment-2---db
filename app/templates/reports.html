@@ -1,0 +1,99 @@
+{% extends "base.html" %}
+{% block title %}Reports{% endblock %}
+{% block content %}
+<div class="head">
+  <div>
+    <h1>Reports and calculators</h1>
+    <p class="sub">Revenue from <code>sp_RevenueReport</code>; occupancy from <code>fn_OccupancyRate</code>;
+      stay prices from <code>fn_QuoteStay</code>.</p>
+  </div>
+</div>
+
+<section class="card">
+  <h2>Revenue by group</h2>
+  <form class="filters" method="get" novalidate>
+    <label>Organization
+      <select name="org">{% for o in orgs %}<option value="{{ o.OrgID }}" {{ 'selected' if rev.org == o.OrgID|string }}>{{ o.OrgName }}</option>{% endfor %}</select>
+    </label>
+    <label>From <input type="date" name="rev_from" value="{{ rev.date_from }}" required></label>
+    <label>To <input type="date" name="rev_to" value="{{ rev.date_to }}" required></label>
+    <label>Hide groups below (VND, HAVING)
+      <input name="min_revenue" inputmode="numeric" value="{{ rev.min_revenue }}" placeholder="0">
+    </label>
+    {% for k in ('occ_org','occ_from','occ_to','plan','type','arrival','departure','adults','children','rules') %}
+      {% if request.args.get(k) is not none %}<input type="hidden" name="{{ k }}" value="{{ request.args.get(k) }}">{% endif %}
+    {% endfor %}
+    <div class="actions"><button type="submit">Run report</button></div>
+  </form>
+  {% if rev_error %}<div class="msg error" role="alert">{{ rev_error }}</div>{% endif %}
+  <table>
+    <thead><tr><th>Property</th><th>Group</th><th class="num">Lines</th><th class="num">Units</th>
+      <th class="num">Gross</th><th class="num">Adjustments</th><th class="num">Net revenue (VND)</th><th class="bar-col"></th></tr></thead>
+    <tbody>
+    {% for r in revenue %}
+      <tr><td>{{ r.PropertyName }}</td><td>{{ r.RevenueGroup|replace('_', ' ')|title }}</td>
+        <td class="num">{{ r.ChargeLines }}</td><td class="num">{{ r.UnitsSold|int }}</td>
+        <td class="num">{{ r.GrossRevenue|vnd }}</td><td class="num {{ 'neg' if r.Adjustments < 0 }}">{{ r.Adjustments|vnd }}</td>
+        <td class="num"><b>{{ r.NetRevenue|vnd }}</b></td>
+        <td class="bar-col"><span class="bar" style="width: {{ (100 * r.NetRevenue / max_rev)|round(1) if r.NetRevenue > 0 else 0 }}%"></span></td></tr>
+    {% else %}
+      <tr><td colspan="8" class="empty">No revenue group reaches that amount in this period.</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</section>
+
+<div class="two">
+<section class="card">
+  <h2>Occupancy</h2>
+  <form class="filters" method="get" novalidate>
+    <label>Organization
+      <select name="occ_org">{% for o in orgs %}<option value="{{ o.OrgID }}" {{ 'selected' if occ.org == o.OrgID|string }}>{{ o.OrgName }}</option>{% endfor %}</select>
+    </label>
+    <label>From night <input type="date" name="occ_from" value="{{ occ.date_from }}"></label>
+    <label>Until (not counted) <input type="date" name="occ_to" value="{{ occ.date_to }}"></label>
+    {% for k in ('org','rev_from','rev_to','min_revenue','plan','type','arrival','departure','adults','children','rules') %}
+      {% if request.args.get(k) is not none %}<input type="hidden" name="{{ k }}" value="{{ request.args.get(k) }}">{% endif %}
+    {% endfor %}
+    <div class="actions"><button type="submit">Calculate</button></div>
+  </form>
+  {% if occ_error %}<div class="msg error" role="alert">{{ occ_error }}</div>{% endif %}
+  <ul class="meters">
+    {% for p in occupancy %}
+      <li><span>{{ p.PropertyName }}</span><span class="meter"><span style="width: {{ p.Rate }}%"></span></span><b>{{ p.Rate }}%</b></li>
+    {% endfor %}
+  </ul>
+  <p class="sub">Occupied unit-nights ÷ sellable unit-nights (blocked nights are not sellable).</p>
+</section>
+
+<section class="card">
+  <h2>Price a stay</h2>
+  <form class="filters quote" method="get" id="quote-form" novalidate>
+    <label class="span2">Rate plan
+      <select name="plan" id="plan">
+        {% for p in plans %}<option value="{{ p.RatePlanID }}" data-property="{{ p.PropertyID }}" {{ 'selected' if q.plan == p.RatePlanID|string }}>{{ p.PropertyName }} · {{ p.PlanCode }} – {{ p.PublicName }}</option>{% endfor %}
+      </select>
+    </label>
+    <label class="span2">Room type
+      <select name="type" id="qtype">
+        {% for t in types %}<option value="{{ t.TypeID }}" data-property="{{ t.PropertyID }}" {{ 'selected' if q.type == t.TypeID|string }}>{{ t.TypeCode }} – {{ t.TypeName }} (max {{ t.MaxAdults }}+{{ t.MaxChildren }})</option>{% endfor %}
+      </select>
+    </label>
+    <label>Arrival <input type="date" name="arrival" value="{{ q.arrival }}"></label>
+    <label>Departure <input type="date" name="departure" value="{{ q.departure }}"></label>
+    <label>Adults <input type="number" name="adults" min="1" max="10" value="{{ q.adults }}"></label>
+    <label>Children <input type="number" name="children" min="0" max="10" value="{{ q.children }}"></label>
+    <label class="check"><input type="checkbox" name="rules" value="1" {{ 'checked' if q.rules == '1' }}> Apply stay restrictions</label>
+    {% for k in ('org','rev_from','rev_to','min_revenue','occ_org','occ_from','occ_to') %}
+      {% if request.args.get(k) is not none %}<input type="hidden" name="{{ k }}" value="{{ request.args.get(k) }}">{% endif %}
+    {% endfor %}
+    <div class="actions"><button type="submit">Get price</button></div>
+  </form>
+  {% if quote_error %}<div class="msg error" role="alert">{{ quote_error }}</div>{% endif %}
+  {% if quote is not none %}
+    <div class="quote-result"><span>{{ nights }} night{{ '' if nights == 1 else 's' }}</span>
+      <b>{{ quote|vnd }} VND</b><span class="muted">≈ {{ (quote / nights)|vnd }} per night, before tax</span></div>
+  {% endif %}
+</section>
+</div>
+{% endblock %}
